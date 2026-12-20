@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react";
 
-export type RequestType = "call" | "visit" | "errand";
+export type RequestType = "call" | "visit" | "errand" | "escort" | "paperwork";
 export type RequestStatus = "pending" | "accepted" | "completed";
+export type ReminderKind = "medicine" | "appointment" | "water" | "walk" | "scheme";
 
 export interface CompanionRequest {
   id: string;
@@ -13,6 +14,10 @@ export interface CompanionRequest {
   volunteer?: string | undefined;
   createdAt: number;
   sample?: boolean;
+  urgency?: "urgent" | "normal";
+  distanceKm?: number;
+  preferredLanguage?: string;
+  rating?: number;
 }
 
 export interface Reminder {
@@ -21,8 +26,30 @@ export interface Reminder {
   dosage: string;
   time: string;
   notes: string;
+  kind?: ReminderKind;
+  date?: string;
+  refillDate?: string;
   takenOn?: string | undefined; // YYYY-MM-DD when last marked taken
+  skippedOn?: string | undefined;
   sample?: boolean;
+}
+
+export interface HealthLogEntry {
+  id: string;
+  metric: "bp" | "sugar" | "weight";
+  value: string;
+  date: string;
+}
+
+export interface EmergencyProfile {
+  name: string;
+  age: string;
+  bloodGroup: string;
+  allergies: string;
+  conditions: string;
+  currentMedicines: string;
+  emergencyContacts: string;
+  address: string;
 }
 
 export interface SaathiState {
@@ -30,12 +57,19 @@ export interface SaathiState {
   contact: { name: string; phone: string };
   requests: CompanionRequest[];
   reminders: Reminder[];
+  healthLog: HealthLogEntry[];
+  emergencyProfile: EmergencyProfile;
+  checkInTime: string;
+  lastCheckIn?: string;
+  joinedEvents: string[];
 }
 
 export const REQUEST_LABELS: Record<RequestType, string> = {
   call: "Phone call",
   visit: "Home visit",
   errand: "Help with errands",
+  escort: "Doctor visit escort",
+  paperwork: "Paperwork or pension help",
 };
 
 const KEY = "saathi-demo-v1";
@@ -54,18 +88,31 @@ function addDays(n: number) {
 export function makeSeed(): SaathiState {
   const now = Date.now();
   return {
-    seniorName: "Kamala",
-    contact: { name: "Ravi (son) — sample", phone: "+91 98765 43210" },
+    seniorName: "Ramesh",
+    contact: { name: "Family contact (Sample)", phone: "" },
     requests: [
-      { id: "s1", type: "call", date: addDays(0), time: "17:00", notes: "Would like to chat about old Hindi songs.", status: "pending", createdAt: now - 3000, sample: true },
-      { id: "s2", type: "errand", date: addDays(1), time: "10:30", notes: "Pick up vegetables and pharmacy refill.", status: "accepted", volunteer: "Ananya (sample volunteer)", createdAt: now - 2000, sample: true },
-      { id: "s3", type: "visit", date: addDays(-2), time: "16:00", notes: "Help setting up video call with grandson.", status: "completed", volunteer: "Arjun (sample volunteer)", createdAt: now - 1000, sample: true },
+      { id: "s1", type: "call", date: addDays(0), time: "17:00", notes: "Would like to chat about old Hindi songs.", status: "pending", createdAt: now - 3000, sample: true, urgency: "normal", distanceKm: 2.4, preferredLanguage: "Hindi" },
+      { id: "s2", type: "errand", date: addDays(1), time: "10:30", notes: "Pick up vegetables and pharmacy refill.", status: "accepted", volunteer: "Ananya (Sample volunteer)", createdAt: now - 2000, sample: true, urgency: "normal", distanceKm: 1.2 },
+      { id: "s3", type: "visit", date: addDays(-2), time: "16:00", notes: "Help setting up video call with grandson.", status: "completed", volunteer: "Arjun (Sample volunteer)", createdAt: now - 1000, sample: true, urgency: "normal", distanceKm: 3.1 },
     ],
     reminders: [
-      { id: "m1", name: "Metformin", dosage: "500 mg, 1 tablet", time: "08:00", notes: "After breakfast", sample: true },
-      { id: "m2", name: "Amlodipine", dosage: "5 mg, 1 tablet", time: "13:00", notes: "With water", sample: true },
-      { id: "m3", name: "Vitamin D3", dosage: "1 capsule", time: "20:30", notes: "", sample: true },
+      { id: "m1", name: "Metformin", dosage: "500 mg, 1 tablet", time: "08:00", notes: "After breakfast", kind: "medicine", sample: true },
+      { id: "m2", name: "Amlodipine", dosage: "5 mg, 1 tablet", time: "13:00", notes: "With water", kind: "medicine", sample: true },
+      { id: "m3", name: "Vitamin D3", dosage: "1 capsule", time: "20:30", notes: "", kind: "medicine", sample: true },
+      { id: "srem1", name: "Pension life certificate", dosage: "Jeevan Pramaan", time: "09:00", notes: "Sample reminder — confirm your due date.", kind: "scheme", date: addDays(7), sample: true },
     ],
+    healthLog: [
+      { id: "h1", metric: "bp", value: "128/82", date: addDays(-2) },
+      { id: "h2", metric: "sugar", value: "108", date: addDays(-1) },
+      { id: "h3", metric: "weight", value: "68", date: addDays(0) },
+    ],
+    emergencyProfile: {
+      name: "Ramesh (Sample)", age: "72", bloodGroup: "O+", allergies: "Not listed (sample)",
+      conditions: "Not listed (sample)", currentMedicines: "See sample medicine list",
+      emergencyContacts: "Not set", address: "Sample address — not a real location",
+    },
+    checkInTime: "09:00",
+    joinedEvents: [],
   };
 }
 
@@ -76,7 +123,9 @@ function load(): SaathiState {
   if (state) return state;
   try {
     const raw = window.localStorage.getItem(KEY);
-    state = raw ? (JSON.parse(raw) as SaathiState) : makeSeed();
+    const seed = makeSeed();
+    const saved = raw ? (JSON.parse(raw) as Partial<SaathiState>) : null;
+    state = saved ? { ...seed, ...saved, contact: saved.contact ?? seed.contact } : seed;
   } catch {
     state = makeSeed();
   }
@@ -98,6 +147,10 @@ function update(fn: (s: SaathiState) => SaathiState) {
 }
 
 const uid = () => Math.random().toString(36).slice(2, 10);
+
+export function getState(): SaathiState | null {
+  return typeof window === "undefined" ? null : load();
+}
 
 // Pure transition rule: pending -> accepted -> completed only.
 export function nextStatus(current: RequestStatus, action: "accept" | "complete"): RequestStatus | null {
@@ -130,8 +183,12 @@ export const actions = {
     const t = todayISO();
     update((s) => ({
       ...s,
-      reminders: s.reminders.map((m) => (m.id === id ? { ...m, takenOn: m.takenOn === t ? undefined : t } : m)),
+      reminders: s.reminders.map((m) => (m.id === id ? { ...m, takenOn: m.takenOn === t ? undefined : t, skippedOn: undefined } : m)),
     }));
+  },
+  skipReminder(id: string) {
+    const t = todayISO();
+    update((s) => ({ ...s, reminders: s.reminders.map((m) => (m.id === id ? { ...m, skippedOn: t } : m)) }));
   },
   deleteReminder(id: string) {
     update((s) => ({ ...s, reminders: s.reminders.filter((m) => m.id !== id) }));
@@ -139,10 +196,42 @@ export const actions = {
   setContact(contact: SaathiState["contact"]) {
     update((s) => ({ ...s, contact }));
   },
+  setEmergencyProfile(emergencyProfile: EmergencyProfile) {
+    update((s) => ({ ...s, emergencyProfile }));
+  },
+  addHealthEntry(entry: Omit<HealthLogEntry, "id">) {
+    update((s) => ({ ...s, healthLog: [{ ...entry, id: uid() }, ...s.healthLog] }));
+  },
+  markCheckIn() {
+    update((s) => ({ ...s, lastCheckIn: todayISO() }));
+  },
+  setCheckInTime(checkInTime: string) {
+    update((s) => ({ ...s, checkInTime }));
+  },
+  joinEvent(id: string) {
+    update((s) => ({ ...s, joinedEvents: s.joinedEvents.includes(id) ? s.joinedEvents : [...s.joinedEvents, id] }));
+  },
+  rateRequest(id: string, rating: number) {
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) return;
+    update((s) => ({ ...s, requests: s.requests.map((r) => r.id === id && r.status === "completed" ? { ...r, rating } : r) }));
+  },
   reset() {
     set(makeSeed());
   },
 };
+
+export function sortRequestsForVolunteer(requests: CompanionRequest[]) {
+  return [...requests].sort((a, b) => {
+    const urgency = Number(b.urgency === "urgent") - Number(a.urgency === "urgent");
+    return urgency || (a.distanceKm ?? Number.POSITIVE_INFINITY) - (b.distanceKm ?? Number.POSITIVE_INFINITY) || a.createdAt - b.createdAt;
+  });
+}
+
+export function checkInIsOverdue(state: Pick<SaathiState, "checkInTime" | "lastCheckIn">, now = new Date()) {
+  if (state.lastCheckIn === todayISO(now)) return false;
+  const [hours = 0, minutes = 0] = state.checkInTime.split(":").map(Number);
+  return now.getHours() * 60 + now.getMinutes() >= hours * 60 + minutes;
+}
 
 function subscribe(l: () => void) {
   listeners.add(l);
